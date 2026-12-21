@@ -22,7 +22,6 @@ from astropy.io import fits
 from astropy.wcs import wcs
 import traceback
 import PARAM
-import COIAS_MySQL
 import print_detailed_log
 import readparam
 
@@ -121,6 +120,8 @@ try:
     raMin = raCenterDeg - N_SEARCH_PATCHES * PATCH_SIZE_ROUGH_DEGREE
     decMax = decCenterDeg + N_SEARCH_PATCHES * PATCH_SIZE_ROUGH_DEGREE
     decMin = decCenterDeg - N_SEARCH_PATCHES * PATCH_SIZE_ROUGH_DEGREE
+
+    import COIAS_MySQL
 
     connection, cursor = COIAS_MySQL.connect_to_COIAS_database()
     cursor.execute(
