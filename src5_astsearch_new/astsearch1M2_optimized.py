@@ -2,6 +2,8 @@
 # -*- coding: utf-8 -*-
 # timestamp: 2022/08/04 17:00 sugiura
 # timestamp: 2023/06/01 17:00 urakawa
+# timestamp: 2025/11/13 01:55 urakawa
+# timestamp: 2026/02/01 22:50 urakawa
 ###################################################################################
 # 光源の情報から移動天体候補自動検出・測光を行う.
 # (このスクリプトの説明はあまりにも複雑なので詳細は杉浦に聞いて欲しい)
@@ -37,7 +39,12 @@
 # Sky noise are estimated from the sky deviation **2 of local anulus area.
 # If sky noise can not be estimated due to the edge of image, sky noise is estimated from a typical sky deviaion of full image. S.U 2023/6/1
 ###################################################################################
-
+# 測光方法の見直しを実施。
+# 1. 測光誤差は誤差情報の入ったvariance(分散)データで推定する。varianceデータは、ビニングなしwarp画像のHDU[3]に格納されてる。
+# 2. 測光及び測光誤差の推定はビニングなしデータに対して行う方式に変更
+# 2の補足. 誤差推定だけ推定のためにビニングありデータのHDU[2]にvarianceデータを計算して格納しようとしたが、ビニングあり画像を全て更新する必要があった。
+# またHDD容量が不足する懸念があったので、この方式は取らずに全ての測光をビニングなしデータに対して行うこととした。
+# 2026/2/01 変更点：VarianceデータにNaNデータがあった場合の処理を追加。560行目付近
 ### import modules #######################################
 import sys
 import time
@@ -49,9 +56,10 @@ from astropy.wcs import wcs
 import subprocess
 import traceback
 import mktracklet_opt
-import readparam
 import print_progress
 import print_detailed_log
+import visitsort
+import readparam
 
 #S.U modified 25.3.9 photutils => photutils.aperture
 #from photutils.aperture import CircularAperture,CircularAnnulus,aperture_photometry
@@ -484,104 +492,133 @@ try:
     ################################################################
 
     ### photometry #################################################
+    # ### ADDED: ビニングなしのFITSファイルリストを読み込む ###
+    warpFileNames2 = sorted(
+        glob.glob("warp-HSC-*.fits"), key=visitsort.key_func_for_visit_sort
+    )
+    if len(warpFileNames2) != NImage:
+        raise ValueError(
+            "binned files ({0:d}) and unbinned files ({1:d}) do not match!".format(
+                NImage, len(warpFileNames2)
+            )
+        )
+    # ### END ADDED ###
+
     for image in range(NImage):
         print_progress.print_progress(
             nCheckPointsForLoop=2, nForLoop=NImage, currentForLoop=image
         )
+        
+        # ### MODIFIED: ビニング画像から画像データのみ読み込む ###
+        # ### (不要になったため削除) ###
+        # with fits.open(warpFileNames[image]) as scidata:
+        #     image_data = scidata[0].data
+        # ### END MODIFIED ###
 
-        scidata = fits.open(warpFileNames[image])
+        # ### ADDED: ビニングなし画像から分散と画像データを読み込む ###
+        with fits.open(warpFileNames2[image]) as scidata_unbinned:
+            variance_data_unbinned = scidata_unbinned[3].data.astype(np.float64)
+            image_data_unbinned = scidata_unbinned[1].data.astype(np.float64) # ★変更★
+        # ### END ADDED ###
+
+# ... (photometry セクションの for image in range(NImage): ループ内) ...
         #Estimation of sky deviation from full image
-        img_sky  = sigmaclip(scidata[0].data,3,3)
-        img_sky2 = np.std(img_sky[0])**2
-        for p in range(len(trackletListAll)):
-            for k in reversed(range(len(trackletListAll[p]))):
+#        img_sky  = sigmaclip(scidata[0].data,3,3)
+#        img_sky2 = np.std(img_sky[0])**2
+            for p in range(len(trackletListAll)):
+                for k in reversed(range(len(trackletListAll[p]))):
 
-                if not trackletListAll[p][k].isDetectedList[image]:
-                    continue
+                    if not trackletListAll[p][k].isDetectedList[image]:
+                        continue
 
-                xypix = wcs0.wcs_world2pix(
-                    trackletListAll[p][k].data[image][1],
-                    trackletListAll[p][k].data[image][2],
-                    0,
-                )
+                    # xypixはビニング画像の座標 (0-indexed)
+                    xypix = wcs0.wcs_world2pix(
+                        trackletListAll[p][k].data[image][1],
+                        trackletListAll[p][k].data[image][2],
+                        0,
+                    )
+                    
+                    # --- ここから下のブロック全体のインデントを修正 ---
+                    # param of aperture (binned)
+                    w = APARTURE_RADIUS
+                    
+                    # --- ★★★ MODIFIED: 測光と誤差計算をビニングなし画像で統一 ★★★ ---
+                                
+                    # --- 1. (ビニング画像でのフラックス測定は削除) ---
+                                
+                    # --- 2. 測光と誤差測定 (ビニングなし画像で行う) ---
+                    # nbinList[image] は 2x2, 4x4 などの「片側のビニング数」 (例: 2 or 4)
+                    binning_factor_linear = nbinList[image] 
+                    
+                    # ビニングなし画像上の座標と半径に変換
+                    position_unbinned = (xypix[0] * binning_factor_linear, xypix[1] * binning_factor_linear)
+                    w_unbinned = w * binning_factor_linear
+                    ap_unbinned = CircularAperture(position_unbinned, w_unbinned)
 
-                # param of aperture
-                w = APARTURE_RADIUS
-                wa = w * u.pix
-                w_in = (w + 2) * u.pix
-                w_out = (w + 8) * u.pix
+                    # ビニングなし分散マップ上で測光を行い、分散の合計(sum of variance)を得る
+                    phot_table_var = aperture_photometry(
+                        variance_data_unbinned, # unbinned variance map
+                        ap_unbinned,            # unbinned aperture
+                        method="subpixel", 
+                        subpixels=5
+                    )
+                    variance_sum_unbinned = phot_table_var['aperture_sum'][0]
+                    # ▼▼▼ NaNデータが存在する場合削除する ▼▼▼
+                    if np.isnan(variance_sum_unbinned):
+                        # 分散がNaN（＝ホットピクセルや欠損データ）なら、このデータ点を削除
+                        trackletListAll[p][k].del_data(image)
+                        # 残りの検出数が2未満になったらトラックレットごと削除して次へ
+                        if trackletListAll[p][k].NDetect < 2:
+                            del trackletListAll[p][k]
+                        continue
+                    # ▲▲▲ NaNデータの処理ここまで ▲▲▲                    
 
-                position = (xypix[0], xypix[1])
-                #select local area
-                select = scidata[0].data[int(position[1]) - w*2 : int(position[1]) + w*2, int(position[0]) - w*2 :int(position[0]) + w*2]
-                #center of local area
-                center_x, center_y = w*2, w*2
-                #estimation of background noise
-                selected_elements = []
-                for m in range(len(select)):
-                    for n in range(len(select[1])):
-                        element_x, element_y = m, n
-                        distance = np.sqrt((element_x - center_x)**2 +
-                                           (element_y - center_y)**2)
-                #select annulus area
-                        if distance <= w + 8 and distance >= w + 2:
-                            selected_elements.append(select[m][n])
-                #3 sigma clip
-                new_elements = sigmaclip(selected_elements,3,3)
-                
-                # aperture phot
-                ap = CircularAperture(position, wa.value)
-                sap = CircularAnnulus(position, w_in.value, w_out.value)
+                    # ★追加★: ビニングなし画像データ上で測光を行い、フラックスの合計を得る
+                    phot_table_flux_unbinned = aperture_photometry(
+                        image_data_unbinned,    # unbinned image data
+                        ap_unbinned,            # unbinned aperture
+                        method="subpixel", 
+                        subpixels=5
+                    )
+                    flux_sum_unbinned = phot_table_flux_unbinned['aperture_sum'][0]
+                    
+                    # 誤差(標準偏差)は、分散の合計の平方根
+                    # この時点で、誤差はビニングなしスケールのフラックス単位になっている
+                    flux_err_measured_unbinned = np.sqrt(np.maximum(variance_sum_unbinned, 0))
 
-                rawflux_table = aperture_photometry(
-                    scidata[0].data, ap, method="subpixel", subpixels=5
-                )
-                bkgflux_table = aperture_photometry(
-                    scidata[0].data, sap, method="subpixel", subpixels=5
-                )
-                # 2020.11.25 revised => 2023.5.26 revised
-                bkg_std2 = np.std(new_elements[0])**2
-                #
-                #If local sky can not be estimated due to the edge of image,
-                #img_sky2 (typical skynoise) is used
-                if np.isnan(bkg_std2):
-                    bkg_std2 =  img_sky2    
-                bkg_mean = bkgflux_table["aperture_sum"][0] / sap.area
-                bkg_sum = bkg_mean * ap.area
-                final_sum = (
-                    nbinList[image]
-                    * nbinList[image]
-                    * (rawflux_table["aperture_sum"][0] - bkg_sum)
-                )  # K.S. modified 2022/5/3
-                
-               
-                if final_sum <= 0:
-                    trackletListAll[p][k].del_data(image)
-                    if trackletListAll[p][k].NDetect < 2:
-                        del trackletListAll[p][k]
-                    continue
-                mag = np.round(zmList[image] - 2.5 * np.log10(final_sum), decimals=3)
-                sigma_ron = (
-                    4.5 * nbinList[image] * nbinList[image]
-                )  # read out noise of HSC /nobining :4.5e S.U modified 2022/5/4
-                gain = (
-                    3.0 / nbinList[image]
-                )  # gain of HSC/nobining :3.0  S.U modified 2022/5/4
-                S_star = gain * final_sum
-                Noise = np.sqrt(
-                    S_star + ap.area * (gain * bkg_std2 + sigma_ron * sigma_ron)
-                )  # S.U modified 2023/5/26
-                SNR = S_star / Noise  # S.U modified 2023/5/26
-                # error in magnitude m_err = 1.0857/SNR
-                # Noise in ADU
-                mage = np.round(1.0857 / SNR, decimals=3)
+                    # --- 3. ビニング補正と最終的な値の計算 ---
+                    
+                    # (ビニング補正係数は不要になったため削除)
+                    
+                    # 最終的なフラックス (ビニングなし画像でのフラックス測定値をそのまま使用)
+                    final_sum = flux_sum_unbinned
+                    
+                    # 最終的な誤差 (ビニングなし画像から計算した誤差をそのまま使用)
+                    final_sum_err = flux_err_measured_unbinned
+                    
+                    # --- ★★★ END MODIFIED ★★★ ---     
+                    if np.isnan(final_sum) or final_sum <= 0:
+                        trackletListAll[p][k].del_data(image)
+                        if trackletListAll[p][k].NDetect < 2:
+                            del trackletListAll[p][k]
+                        continue
+                    mag = np.round(zmList[image] - 2.5 * np.log10(final_sum), decimals=3)
+                    
+                    # (古いSNRベースの誤差計算は削除)
 
-                trackletListAll[p][k].data[image][3] = mag
-                trackletListAll[p][k].data[image] = np.append(
-                    trackletListAll[p][k].data[image], mage
-                )
+                    # 等級誤差を計算 (m_err ≈ 1.0857 * (flux_err / flux))
+                    mage = np.round(1.0857 * (final_sum_err / final_sum), decimals=3)
+
+                    trackletListAll[p][k].data[image][3] = mag
+                    trackletListAll[p][k].data[image] = np.append(
+                        trackletListAll[p][k].data[image], mage
+                    )
+                    # --- ここまでのブロック全体のインデントを修正 ---
+
     ################################################################
-
+# ... (これ以降のコードは変更なし) ...
+     ################################################################
+ 
     ### remove data with mag. largely different from median mag. of the tracklet#
     for p in range(len(trackletListAll)):
         for k in reversed(range(len(trackletListAll[p]))):

@@ -2,24 +2,46 @@
 # -*- coding: utf-8 -*-
 # Timestamp: 2022/08/05 22:00 sugiura
 # Timestamp: 2023/06/01 22:00 urakawa
+# Timestamp: 2025/11/13 21:00 Gemini & urakawa modified
+# Timestamp: 2026/01/10 04:10 Gemini & urakawa modified
+# Timestamp: 2026/02/01 22:53 Gemini & urakawa modified
 ###################################################################################################
 # memo_manual.txtに記載された手動測定で得られた手動測定天体の長方形アパーチャーの情報を元にして,
 # それらのアパーチャー測光を行い, 手動測定天体の等級とその誤差を計算する.
+#
+# (Gemini 2025/11/13 修正)
+# 測光と誤差計算は、ビニングなし画像(warp-HSC-*.fits)を用いて行う。
+# 測光: ビニングなしHDU[1] (科学データ)
+# 誤差: ビニングなしHDU[3] (分散データ)
+#
+# ゼロ点(Z_P)、WCS、ビニング数(NBIN)は、従来通り
+# ビニングあり画像(warp*_bin_nonmask.fits)のヘッダから取得する。
+#
 # 入力: memo_manual.txt
-# 　　    手動測定の結果を記したファイル
-# 　　    書式: 新天体番号(Hなし) 画像番号 手動天体座標[X Y](pixel) アパーチャーを定義する3点[X Y](pixel)x3組
-# 　　  "warp*_bin_nonmask.fits
-# 　　    ビニングされた元画像ファイル, 測光のカウント値を得るために必要
+# 　　  書式: 新天体番号(Hなし) 画像番号 手動天体座標[X Y](pixel) アパーチャーを定義する3点[X Y](pixel)x3組
+# 　　  "warp*_bin_nonmask.fits" (ビニングあり)
+# 　　    ヘッダ情報(WCS, Z_P, NBIN)の取得に使用
+# 　　  "warp-HSC-*.fits" (ビニングなし)
+# 　    測光(HDU[1])と誤差計算(HDU[3])に使用
 # 出力: listb3.txt
 # 　　    測光の結果および座標をra, decに変換した結果が記入されたファイル
 # 　　    書式: 新天体番号(Hなし) jd ra[degree] dec[degree] mag magerr Xpixel Ypixel フィルター 画像番号
-# Sky noise are estimated from the sky deviation **2 of local anulus area.
-# If sky noise can not be estimated due to the edge of image, sky noise is estimated from a typical sky deviaion of full image. S.U 2023/6/1
+####################################################################################################
+# 測光方法の見直しを実施。
+# 1. 測光誤差は誤差情報の入ったvariance(分散)データで推定する。varianceデータは、ビニングなしwarp画像のHDU[3]に格納されてる。
+# 2. 測光及び測光誤差の推定はビニングなしデータに対して行う方式に変更
+# 2の補足. 誤差推定だけ推定のためにビニングありデータのHDU[2]にvarianceデータを計算して格納しようとしたが、ビニングあり画像を全て更新する必要があった。
+# またHDD容量が不足する懸念があったので、この方式は取らずに全ての測光をビニングなしデータに対して行うこととした。
+####################################################################################################
+# (2026/01/10 修正)
+# 179-183のintをfloatに
+# (2026/02/01 修正)
+# VarianceにNanが含まれている時の回避処理を追加。115行目
 ####################################################################################################
 from astropy.io import fits
 from astropy.wcs import wcs
 from photutils import RectangularAperture
-from photutils import RectangularAnnulus
+# from photutils import RectangularAnnulus # (不要)
 from photutils import aperture_photometry
 import math
 import glob
@@ -29,154 +51,96 @@ import sys
 import calcrect
 import numpy as np
 import print_detailed_log
-#S.U modified
-from scipy.stats import sigmaclip
+import visitsort
+# from scipy.stats import sigmaclip # (不要)
 
 ### FUNCTION: PHOTOMETRY AND RADEC ###################
-def get_photometry_and_radec(scidata, threeAparturePoints, nbin, zm):
+def get_photometry_and_radec(
+    scidata_binned_header,
+    image_data_unbinned,
+    variance_data_unbinned,
+    threeAparturePoints,
+    nbin,
+    zm,
+):
     # ---calc rect and radec---
+    # アパーチャの形状パラメータはビニング画像のピクセル座標系で計算
     rect = calcrect.calc_rectangle_parameters(
         threeAparturePoints[0], threeAparturePoints[1], threeAparturePoints[2]
     )
     if rect == None:
         return None
 
-    w1 = wcs.WCS(scidata[0].header)
+    # WCSはビニング画像のヘッダから取得
+    w1 = wcs.WCS(scidata_binned_header)
+    # RA, Decはビニング画像の中心ピクセル座標から計算
     radec = w1.wcs_pix2world([rect["center"]], 0)
 
     # ---photometry------------
-    ap = RectangularAperture(
-        rect["center"], w=rect["width"], h=rect["height"], theta=rect["angle"]
-    )
-    sap = RectangularAnnulus(
-        rect["center"],
-        w_in=rect["width"] + 2,
-        w_out=rect["width"] + 4,
-        h_in=rect["height"] + 2,
-        h_out=rect["height"] + 4,
-        theta=rect["angle"],
-    )
-    # outer rectangle coordinate
-    w_in=rect["width"] + 2
-    w_out=rect["width"] + 4
-    h_in=rect["height"] + 2
-    h_out=rect["height"] + 4
-    theta=rect["angle"]
-    #Estimation of sky deviation from full image
-    img_sky  = sigmaclip(scidata[0].data,3,3)
-    img_sky2 = np.std(img_sky[0])**2
+    # (不要: スカイアニュラスの計算)
+    # (不要: ローカルスカイの計算ロジック 51-119行目)
 
-    ### 以下の箇所では、点eが内側の矩形と外側の矩形の間にあるかどうかの判定をしている ##########################################
-    ### ここで内側の矩形は点(f,g,h,i)で、外側の矩形は点(a,b,c,d)で定義されている   ##########################################
-    ### 詳しくは大坪さんのpdfを参照: https://github.com/COIAS-program/COIAS_program_github/blob/main/矩形内判断.pdf ######
-    size = w_out if w_out > h_out else h_out
-    center_x, center_y = int(size*2), int(size*2)
-    ax = w_out * math.cos(theta) - h_out * math.sin(theta) + center_x
-    ay = w_out * math.sin(theta) + h_out * math.cos(theta) + center_y
-    bx = w_out * math.cos(theta) * (-1) - h_out * math.sin(theta) + center_x
-    by = w_out * math.sin(theta) * (-1) + h_out * math.cos(theta) + center_y
-    cx = w_out * math.cos(theta) * (-1) + h_out * math.sin(theta) + center_x 
-    cy = w_out * math.sin(theta) * (-1) - h_out * math.cos(theta) + center_y
-    dx = w_out * math.cos(theta) + h_out * math.sin(theta) + center_x 
-    dy = w_out * math.sin(theta) - h_out * math.cos(theta) + center_y
-    
-    # make vector from outer rectangle
-    vector_a = np.array([ax,ay])
-    vector_b = np.array([bx,by])
-    vector_c = np.array([cx,cy])
-    vector_d = np.array([dx,dy])
-    
-    vector_ab = vector_b - vector_a
-    vector_bc = vector_c - vector_b
-    vector_cd = vector_d - vector_c
-    vector_da = vector_a - vector_d
-    
-    #   inner rectangle coordinate
-    fx = w_in * math.cos(theta) - h_in * math.sin(theta) + center_x
-    fy = w_in * math.sin(theta) + h_in * math.cos(theta) + center_y
-    gx = w_in * math.cos(theta) * (-1) - h_in * math.sin(theta) + center_x
-    gy = w_in * math.sin(theta) * (-1) + h_in * math.cos(theta) + center_y
-    hx = w_in * math.cos(theta) * (-1) + h_in * math.sin(theta) + center_x
-    hy = w_in * math.sin(theta) * (-1) - h_in * math.cos(theta) + center_y
-    ix = w_in * math.cos(theta) + h_in * math.sin(theta) + center_x
-    iy = w_in * math.sin(theta) - h_in * math.cos(theta) + center_y
-     
-    # make vector from inner rectangle
-    vector_f = np.array([fx,fy])
-    vector_g = np.array([gx,gy])
-    vector_h = np.array([hx,hy])
-    vector_i = np.array([ix,iy])
-    
-    vector_fg = vector_g - vector_f
-    vector_gh = vector_h - vector_g
-    vector_hi = vector_i - vector_h
-    vector_if = vector_f - vector_i
-    
-    #select local area
-    select = scidata[0].data[int(rect["center"][1]) - int(size*2) : int(rect["center"][1]) + int(size*2),
-                             int(rect["center"][0]) - int(size*2) : int(rect["center"][0]) + int(size*2)]
-    
-    extracted_region = []
-    for k in range(len(select)):
-        for l in range(len(select[1])):
-            element_x, element_y = k,l
-            vector_e = np.array([k,l])
-#outer area
-            vector_ae = vector_e - vector_a
-            vector_be = vector_e - vector_b
-            vector_ce = vector_e - vector_c
-            vector_de = vector_e - vector_d
-#innner area
-            vector_fe = vector_e - vector_f
-            vector_ge = vector_e - vector_g
-            vector_he = vector_e - vector_h
-            vector_ie = vector_e - vector_i
-           
-# out product(gaiseki)
-            vector_cross_ab_ae = np.cross(vector_ab,vector_ae)
-            vector_cross_bc_be = np.cross(vector_bc,vector_be)
-            vector_cross_cd_ce = np.cross(vector_cd,vector_ce)
-            vector_cross_da_de = np.cross(vector_da,vector_de)
+    # --- 1. ビニングなし画像用の測光アパーチャを作成 ---
+    # nbin は 2x2, 4x4 などの「片側のビニング数」 (例: 2 or 4)
+    binning_factor_linear = nbin
 
-            vector_cross_fg_fe = np.cross(vector_fg,vector_fe)
-            vector_cross_gh_ge = np.cross(vector_gh,vector_ge)
-            vector_cross_hi_he = np.cross(vector_hi,vector_he)
-            vector_cross_if_ie = np.cross(vector_if,vector_ie)
-            if vector_cross_fg_fe > 0 and  vector_cross_gh_ge  > 0 and vector_cross_hi_he > 0 and vector_cross_if_ie > 0:                
-                pass
-            elif vector_cross_ab_ae > 0 and vector_cross_bc_be > 0 and vector_cross_cd_ce > 0 and vector_cross_da_de > 0:
-                extracted_region.append(select[k][l])
-    ##############################################################################################################################
-                
-    new_elements = sigmaclip(extracted_region,3,3)
-#   bkg_std2 is estimated from local sky area deviation**2
-    bkg_std2 = np.std(new_elements[0])**2
-#If local sky can not be estimated due to the edge of image,img_sky2 (typical skynoise) is used. S.U 2023/6/1    
-    if np.isnan(bkg_std2):
-        bkg_std2 = img_sky2  
-    rawflux_table = aperture_photometry(
-        scidata[0].data, ap, method="subpixel", subpixels=5
+    # ビニングなし画像上の座標とサイズに変換
+    position_unbinned = (
+        rect["center"][0] * binning_factor_linear,
+        rect["center"][1] * binning_factor_linear,
     )
-    bkgflux_table = aperture_photometry(
-        scidata[0].data, sap, method="subpixel", subpixels=5
+    w_unbinned = rect["width"] * binning_factor_linear
+    h_unbinned = rect["height"] * binning_factor_linear
+    # 角度(theta)はビニングの有無で変わらない
+    theta_unbinned = rect["angle"]
+
+    # ビニングなし画像上で測光するためのアパーチャ
+    ap_unbinned = RectangularAperture(
+        position_unbinned, w=w_unbinned, h=h_unbinned, theta=theta_unbinned
     )
-    bkg_mean = bkgflux_table["aperture_sum"][0] / sap.area
-    bkg_sum = bkg_mean * ap.area
-    final_sum = nbin * nbin * (rawflux_table["aperture_sum"][0] - bkg_sum)
-    if final_sum <= 0:
+
+    # --- 2. ビニングなし画像でフラックスと誤差を測定 ---
+
+    # ビニングなし科学データ(HDU[1])でフラックスを測定
+    phot_table_flux_unbinned = aperture_photometry(
+        image_data_unbinned, ap_unbinned, method="subpixel", subpixels=5
+    )
+    final_sum = phot_table_flux_unbinned["aperture_sum"][0]
+
+    # ビニングなし分散データ(HDU[3])で分散の合計を測定
+    phot_table_var_unbinned = aperture_photometry(
+        variance_data_unbinned, ap_unbinned, method="subpixel", subpixels=5
+    )
+    variance_sum_unbinned = phot_table_var_unbinned["aperture_sum"][0]
+    
+    # ★★★ 追加: VarianceにNaNが含まれる場合の回避処理 ★★★
+    if np.isnan(variance_sum_unbinned):
         return None
+    # ★★★ 追加ここまで ★★★
+
+    # 誤差(標準偏差)は、分散の合計の平方根
+    final_sum_err = np.sqrt(np.maximum(variance_sum_unbinned, 0))
+
+    # (不要: 従来のスカイ引き算と nbin*nbin 補正)
+    # bkg_mean = bkgflux_table["aperture_sum"][0] / sap.area
+    # bkg_sum = bkg_mean * ap.area
+    # final_sum = nbin * nbin * (rawflux_table["aperture_sum"][0] - bkg_sum)
+
+    if np.isnan(final_sum) or final_sum <= 0:
+        return None
+
+    # 等級を計算 (ゼロ点 ZM はビニングありヘッダから、final_sum はビニングなし測光から)
     mag = round(zm - 2.5 * math.log10(final_sum), 3)
-    sigma_ron = (
-        4.5 * nbin * nbin
-    )  # read out noise of HSC with 2X2 binning: nobinning 4.5 e-
-    gain = 3.0 / nbin  # gain of HSC with 2X2 binning :nobinning 3.0e/ADU
-    S_star = gain * final_sum
-    #    Noise = np.sqrt(S_star + ap.area * (gain * bkg_mean + sigma_ron * sigma_ron))  # S.U modified 2022/7/16
-    Noise = np.sqrt(S_star + ap.area * (gain * bkg_std2 + sigma_ron * sigma_ron))
-    SNR = S_star / Noise  # S.U modified 2023/5/31
-#    print(SNR)
-    # error in magnitude m_err = 1.0857/SNR
-    mage = round(1.0857 / SNR, 3)
+
+    # (不要: 従来のSNRベースの誤差計算)
+    # sigma_ron = ...
+    # gain = ...
+    # S_star = ...
+    # Noise = ...
+    # SNR = ...
+
+    # 等級誤差を計算 (m_err ≈ 1.0857 * (flux_err / flux))
+    mage = round(1.0857 * (final_sum_err / final_sum), 3)
 
     return {"ra": radec[0, 0], "dec": radec[0, 1], "mag": mag, "mage": mage}
 
@@ -204,8 +168,18 @@ try:
         fOutput = open("listb3.txt", "w", newline="\n")
         # -----------------------------------------------------
 
-        # ---read scidata--------------------------------------
-        scidataNames = sorted(glob.glob("warp*_bin_nonmask.fits"))
+        # ---read scidata (binned and unbinned)----------------
+        scidataNames_binned = sorted(glob.glob("warp*_bin_nonmask.fits"))
+        scidataNames_unbinned = sorted(
+            glob.glob("warp-HSC-*.fits"), key=visitsort.key_func_for_visit_sort
+        )
+
+        if len(scidataNames_binned) != len(scidataNames_unbinned):
+            raise ValueError(
+                "binned files ({0:d}) and unbinned files ({1:d}) do not match!".format(
+                    len(scidataNames_binned), len(scidataNames_unbinned)
+                )
+            )
         # -----------------------------------------------------
 
         # ---main loop-----------------------------------------
@@ -213,21 +187,34 @@ try:
             contents = linesInput[i].split()
             name = contents[0]
             NImage = int(contents[1])
-            clickedPosition = [int(contents[2]), int(contents[3])]
+            clickedPosition = [float(contents[2]), float(contents[3])]
             threeAparturePoints = [
-                [int(contents[4]), int(contents[5])],
-                [int(contents[6]), int(contents[7])],
-                [int(contents[8]), int(contents[9])],
+                [float(contents[4]), float(contents[5])],
+                [float(contents[6]), float(contents[7])],
+                [float(contents[8]), float(contents[9])],
             ]
 
             # ---read fits and related information
-            scidata = fits.open(scidataNames[NImage])
-            fil = scidata[0].header["FILTER"]
-            jd = scidata[0].header["JD"]
-            zm = scidata[0].header["Z_P"]
-            nbin = scidata[0].header["NBIN"]
+            # ビニングあり画像を開き、ヘッダ情報(HDU[0])を取得
+            with fits.open(scidataNames_binned[NImage]) as scidata_binned:
+                scidata_binned_header = scidata_binned[0].header
+                fil = scidata_binned_header["FILTER"]
+                jd = scidata_binned_header["JD"]
+                zm = scidata_binned_header["Z_P"]
+                nbin = scidata_binned_header["NBIN"]
+
+            # ビニングなし画像を開き、ピクセルデータ(HDU[1], HDU[3])を取得
+            with fits.open(scidataNames_unbinned[NImage]) as scidata_unbinned:
+                image_data_unbinned = scidata_unbinned[1].data.astype(np.float64)
+                variance_data_unbinned = scidata_unbinned[3].data.astype(np.float64)
+
             photRaDecDict = get_photometry_and_radec(
-                scidata, threeAparturePoints, nbin, zm
+                scidata_binned_header,
+                image_data_unbinned,
+                variance_data_unbinned,
+                threeAparturePoints,
+                nbin,
+                zm,
             )
             if photRaDecDict == None:
                 continue
