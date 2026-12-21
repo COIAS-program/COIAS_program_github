@@ -33,6 +33,8 @@ import os
 import shutil
 import traceback
 
+from warp_provenance import SOURCE_KEY
+
 import numpy as np
 from astropy.io import fits
 from astropy.time import Time
@@ -222,6 +224,11 @@ try:
             ### header in mask image K. S. 2023/4/13
             hdu1[0].header["HIERARCH MP_DETECTED"] = hdu1[2].header["HIERARCH MP_DETECTED"]
             hdu1[0].header["HIERARCH MP_DETECTED_NEGATIVE"] = hdu1[2].header["HIERARCH MP_DETECTED_NEGATIVE"]
+
+            if not PARAM.IS_WEB_COIAS:
+                hdu1[0].header[SOURCE_KEY] = (
+                    os.path.basename(img_list[i]), "Original HSC warp basename"
+                )
 
             # h1head = hdu1[0].header + hdu1[1].header
             h1head = hdu1[0].header

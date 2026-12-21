@@ -33,7 +33,7 @@ echo $? 55 515 >> error.txt
 make_gathered_search_astB.py 2>&1 | tee -a log.txt
 
 #I applay cython partially on 2020.5.28
-astsearch1M2_optimized.py 2>&1 | tee -a log.txt
+astsearch1M2_optimized.py 2>&1 | tee -a log.txt || exit $?
 
 match2D.py 2>&1 | tee -a log.txt
 

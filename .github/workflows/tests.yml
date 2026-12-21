@@ -28,3 +28,5 @@ jobs:
         run: python -m unittest discover -s tests -p test_findorb_residuals.py -v
       - name: Run bright-object filter regressions
         run: python -m unittest discover -s tests -p test_bright_object_exemptions.py -v
+      - name: Run standalone warp provenance regressions
+        run: python -m pytest -q tests/test_standalone_warp_provenance.py

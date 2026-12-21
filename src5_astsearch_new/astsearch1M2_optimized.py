@@ -59,6 +59,8 @@ import mktracklet_opt
 import print_progress
 import print_detailed_log
 import visitsort
+import PARAM
+from warp_provenance import WarpPairingError, verify_warp_pairing
 import readparam
 
 #S.U modified 25.3.9 photutils => photutils.aperture
@@ -381,6 +383,12 @@ try:
             )
         )
 
+    warpFileNames2 = sorted(
+        glob.glob("warp-HSC-*.fits"), key=visitsort.key_func_for_visit_sort
+    )
+    if not PARAM.IS_WEB_COIAS:
+        verify_warp_pairing(warpFileNames, warpFileNames2)
+
     # ---read scidata-----------------------------------
     jdList = []
     zmList = []
@@ -493,10 +501,7 @@ try:
 
     ### photometry #################################################
     # ### ADDED: ビニングなしのFITSファイルリストを読み込む ###
-    warpFileNames2 = sorted(
-        glob.glob("warp-HSC-*.fits"), key=visitsort.key_func_for_visit_sort
-    )
-    if len(warpFileNames2) != NImage:
+    if PARAM.IS_WEB_COIAS and len(warpFileNames2) != NImage:
         raise ValueError(
             "binned files ({0:d}) and unbinned files ({1:d}) do not match!".format(
                 NImage, len(warpFileNames2)
@@ -722,6 +727,12 @@ try:
         )
     subprocess.run("sort -t ' ' -k 1,1n -k 2,2n listb2.txt -o listb2.txt", shell=True)
     ##########################################################
+
+except WarpPairingError as exc:
+    print(f"Original image verification failed: {exc}", flush=True)
+    error = 1
+    errorReason = 55
+    raise SystemExit(1)
 
 except FileNotFoundError:
     print("Some previous files are not found in astsearch1M2.py!", flush=True)
