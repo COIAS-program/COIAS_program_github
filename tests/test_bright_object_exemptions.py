@@ -60,5 +60,20 @@ class BrightObjectExemptionTests(unittest.TestCase):
             self.assertIn("MPCORB.DAT not found", stdout)
 
 
+    def test_unreadable_catalog_uses_original_filter(self):
+        for problem in ("directory", "invalid encoding"):
+            with self.subTest(problem=problem), TemporaryDirectory() as temp:
+                root = Path(temp)
+                catalog = root / ".coias/param/MPCORB.DAT"
+                catalog.parent.mkdir(parents=True)
+                if problem == "directory":
+                    catalog.mkdir()
+                else:
+                    catalog.write_bytes(record("00042", "0.5", "2.6", "2").encode("ascii") + b"\xff")
+                result, stdout = self.run_stage(root, ("00042", "_QC0000", "00099"))
+                self.assertEqual(result, "".join(map(observation, ("00043", "~0000", "00123"))))
+                self.assertIn("Cannot read MPCORB.DAT", stdout)
+
+
 if __name__ == "__main__":
     unittest.main()

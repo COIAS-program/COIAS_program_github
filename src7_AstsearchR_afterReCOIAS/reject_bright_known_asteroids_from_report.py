@@ -46,6 +46,8 @@ try:
             orbits = load_mpcorb_orbits(mpcorb_path, candidates)
         except FileNotFoundError:
             print("MPCORB.DAT not found; using the original bright-object filter.", flush=True)
+        except (OSError, UnicodeError) as exc:
+            print(f"Cannot read MPCORB.DAT; using the original bright-object filter: {exc}", flush=True)
 
     # ---compare names in pre_repo.txt and reject bright known asteroids---
     outputfileSendMpc = open("pre_repo.txt", "w", newline="\n")
