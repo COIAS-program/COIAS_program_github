@@ -5,6 +5,7 @@ import subprocess
 import sys
 
 from astropy.io import fits
+import numpy as np
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -19,8 +20,9 @@ def make_pair(root, visit, index, stamp=False, duplicate=False):
         ("DATE-AVG", f"2020-01-30T14:{0 if duplicate else index:02d}:25.000"),
         ("FILTER", "z"),
     ]))
-    science = fits.ImageHDU(header=fits.Header([("CRPIX1", 40.0), ("CRVAL1", 31.0)]))
-    fits.HDUList([primary, science]).writeto(original)
+    pixels = np.zeros((4, 4), dtype=np.int16)
+    science = fits.ImageHDU(pixels, header=fits.Header([("CRPIX1", 40.0), ("CRVAL1", 31.0)]))
+    fits.HDUList([primary, science, fits.ImageHDU(pixels), fits.ImageHDU(pixels)]).writeto(original)
     header = primary.header.copy()
     header.update(NBIN=2, CRPIX1=20.0, CRVAL1=31.0, JD=2458879.0 + index)
     if stamp:
@@ -40,6 +42,41 @@ def test_correct_pairing_uses_source_headers_not_derived_jd(tmp_path, stamp):
         verify_warp_pairing(binned, (raw[0], raw[0]))
     with pytest.raises(WarpPairingError, match="binned files"):
         verify_warp_pairing(binned, raw[:1])
+
+
+@pytest.mark.parametrize(
+    "problem, message",
+    [
+        ("missing science", "missing science image"),
+        ("missing variance", "missing variance image"),
+        ("empty variance", "nonempty 2-D variance image"),
+        ("different shape", "image shapes do not match"),
+        ("table variance", "expected a variance image"),
+        ("compressed images", None),
+    ],
+)
+def test_matching_source_requires_usable_photometry_planes(tmp_path, problem, message):
+    binned, raw = make_pair(tmp_path, 207268, 1, stamp=True)
+    with fits.open(raw, mode="update") as hdus:
+        if problem == "missing science":
+            del hdus[1:]
+        elif problem == "missing variance":
+            del hdus[3]
+        elif problem == "empty variance":
+            hdus[3] = fits.ImageHDU()
+        elif problem == "different shape":
+            hdus[3].data = np.zeros((4, 5), dtype=np.int16)
+        elif problem == "table variance":
+            hdus[3] = fits.BinTableHDU()
+        else:
+            for index in (1, 3):
+                hdus[index] = fits.CompImageHDU(hdus[index].data, header=hdus[index].header)
+
+    if message is None:
+        verify_warp_pairing((binned,), (raw,))
+    else:
+        with pytest.raises(WarpPairingError, match=message):
+            verify_warp_pairing((binned,), (raw,))
 
 
 def test_stamp_does_not_trust_a_filename_with_different_contents(tmp_path):

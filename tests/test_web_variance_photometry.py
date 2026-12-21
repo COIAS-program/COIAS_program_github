@@ -119,7 +119,16 @@ def test_manual_multinight_color_order_and_missing_original(tmp_path):
     for i, name in enumerate(names, 1):
         assert fits.getheader(tmp_path / f"warp{i:02d}_bin_nonmask.fits")["COIASRAW"] == name
     saved = (tmp_path / "listb3.txt").read_bytes()
-    with (tmp_path / names[1]).open("r+b") as stream:
+    original = tmp_path / names[1]
+    original_bytes = original.read_bytes()
+    with fits.open(original, mode="update") as hdus:
+        del hdus[3]
+    logged = run_stage(tmp_path, script, expected_codes=(1,), expected_status=1)
+    assert "missing variance image (HDU 3)" in logged
+    assert (tmp_path / "listb3.txt").read_bytes() == saved
+    original.write_bytes(original_bytes)
+
+    with original.open("r+b") as stream:
         stream.write((tmp_path / names[0]).read_bytes())
     logged = run_stage(tmp_path, script, expected_codes=(1,), expected_status=1)
     assert "FILTER does not match" in logged
@@ -156,7 +165,16 @@ def test_automatic_detection_rejects_bad_variance(tmp_path):
     remaining = [line.split() for line in (tmp_path / "listb2.txt").read_text().splitlines()]
     assert [int(row[9]) for row in remaining] == [0, 2]
     saved = (tmp_path / "listb2.txt").read_bytes()
-    with (tmp_path / names[1]).open("r+b") as stream:
+    original = tmp_path / names[1]
+    original_bytes = original.read_bytes()
+    with fits.open(original, mode="update") as hdus:
+        del hdus[3]
+    logged = run_stage(tmp_path, script, expected_codes=(1,), expected_status=1)
+    assert "missing variance image (HDU 3)" in logged
+    assert (tmp_path / "listb2.txt").read_bytes() == saved
+    original.write_bytes(original_bytes)
+
+    with original.open("r+b") as stream:
         stream.write((tmp_path / names[0]).read_bytes())
     logged = run_stage(tmp_path, script, expected_codes=(1,), expected_status=1)
     assert "FILTER does not match" in logged

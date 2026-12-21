@@ -44,6 +44,24 @@ def _legacy_match(binned, raw, science):
     )
 
 
+def _check_photometry_planes(hdus, filename):
+    # Inspect the headers without decompressing the pixel arrays.
+    shapes = []
+    for index, label in ((1, "science"), (3, "variance")):
+        try:
+            hdu = hdus[index]
+        except IndexError as exc:
+            raise WarpPairingError(f"{filename}: missing {label} image (HDU {index}).") from exc
+        if not isinstance(hdu, (fits.ImageHDU, fits.CompImageHDU)):
+            raise WarpPairingError(f"{filename}: expected a {label} image in HDU {index}.")
+        shape = hdu.shape
+        if len(shape) != 2 or min(shape) <= 0:
+            raise WarpPairingError(f"{filename}: HDU {index} must be a nonempty 2-D {label} image.")
+        shapes.append(shape)
+    if shapes[0] != shapes[1]:
+        raise WarpPairingError(f"{filename}: science and variance image shapes do not match.")
+
+
 def _check(binned_files, raw_files):
     if len(binned_files) != len(raw_files) or not binned_files:
         raise WarpPairingError(
@@ -57,6 +75,7 @@ def _check(binned_files, raw_files):
     originals = []
     for filename in raw_files:
         with fits.open(filename) as hdus:
+            _check_photometry_planes(hdus, Path(filename).name)
             originals.append((hdus[0].header, hdus[1].header))
     for index, filename in enumerate(binned_files):
         header = fits.getheader(filename)
