@@ -22,6 +22,7 @@
 import requests
 from bs4 import BeautifulSoup
 from bs4 import Comment
+from collections import Counter
 import subprocess
 import traceback
 import math
@@ -42,6 +43,7 @@ class FindOrbError(Exception):
 
 def run_desktop_find_orb(lines):
     originals = {}
+    designation_counts = Counter()
     with TemporaryDirectory(dir=".") as directory:
         input_path = Path(directory) / "mpc7.txt"
         with input_path.open("w", encoding="ascii", newline="\n") as input_file:
@@ -53,6 +55,7 @@ def run_desktop_find_orb(lines):
                 if len(tag) > 5:
                     raise ValueError("Too many observations for desktop Find_Orb")
                 originals[tag] = observation
+                designation_counts[observation[:12]] += 1
                 # dos_find echoes the five reference columns with each residual,
                 # even when it sorts observations or rewrites their coordinates.
                 input_file.write(
@@ -97,8 +100,16 @@ def run_desktop_find_orb(lines):
             observation + residuals + "\n"
         )
 
-    if originals:
+    # dos_find deliberately skips objects with fewer than two observations.
+    # Keep singletons in the input in case dos_find combines them with an alias;
+    # only tolerate their absence after validating the returned residuals.
+    missing_designations = {observation[:12] for observation in originals.values()}
+    if any(designation_counts[name] != 1 for name in missing_designations):
         raise ValueError("Desktop Find_Orb did not return a residual for every observation")
+    if missing_designations:
+        with open("log.txt", "a") as log_file:
+            for name in sorted(missing_designations):
+                log_file.write(f"Desktop Find_Orb returned no residual for single observation: {name.strip()}\n")
 
     with open("result.txt", "w", newline="\n") as result_file:
         for result_lines in result_by_designation.values():

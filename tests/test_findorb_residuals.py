@@ -92,6 +92,27 @@ class FindOrbResidualTests(TestCase):
         self.assertEqual(result, [rows[i] + suffixes[i] for i in (1, 0, 2)])
         self.assertEqual(error, ["0", "75", "704"])
 
+    def test_local_solver_can_skip_a_singleton_but_keep_other_objects(self):
+        rows = [
+            observation("K15KQ6W", "23 28 46.43", "+00 50 00.00"),
+            observation("K15KQ6W", "23 28 46.67", "+00 50 03.50"),
+            observation("H000001", "10 22 33.44", "+01 23 45.67"),
+        ]
+        suffix = " | 0.01 -0.02"
+
+        def desktop(args, **kwargs):
+            tagged = Path(args[1]).read_text(encoding="ascii").splitlines()
+            self.assertEqual(len(tagged), 3)
+            self.assertEqual(tagged[2][:12], rows[2][:12])
+            return subprocess.CompletedProcess(
+                args, 0, "".join(" " + row + suffix + "\n" for row in tagged[:2]), ""
+            )
+
+        original, result, error = run_fallback(rows, desktop)
+        self.assertEqual(original, rows)
+        self.assertEqual(result, [row + suffix for row in rows[:2]])
+        self.assertEqual(error, ["0", "75", "704"])
+
     def test_unusable_residual_leaves_no_partial_output(self):
         rows = [
             observation("K15KQ6W", "23 28 46.43", "+00 50 00.00"),
