@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: UTF-8 -*
-# Timestamp: 2022/08/28 13:00 sugiura
+# Timestamp: 2022/08/28 13:00 sugiura (Updated 2025/7/18 with sbpy integration)
 #########################################################################
 # 小惑星の名前やjd, ra, decをMPCフォーマットに整形する関数群を記載したスクリプト.
 #
@@ -18,6 +18,10 @@
 #     https://www.minorplanetcenter.net/iau/info/PackedDes.html#prov
 #     なお, P-L, T-1, T-2, T-3を含むものは過去4回の特別な掃天観測で観測された
 #     小惑星であり, 通常の仮符号とは違った形式で仮符号が与えられた.
+#     2025年夏ごろより、より多くの天体発見に対応した拡張フォーマットが運用される.
+#     https://minorplanetcenter.net/mpcops/documentation/
+#     provisional-designation-definition/#extended_packed_provid
+#     これはより複雑化しているが、sbpyライブラリの最新開発版が対応しているため利用.
 #
 # change_jd_to_MPC_format_date()関数:
 #     julian date (jd) を CYYYY MM DD.dddd の形式のMPCフォーマットの文字列に変換して返す.
@@ -64,6 +68,8 @@ import datetime
 import julian
 import re
 import numpy as np
+
+from sbpy_names import Names
 
 # ---function: input = asteroid number(str) for numbered asteroid, return = MPC format name--
 def get_MPC_format_name_for_numbered_asteroids(ast_num):
@@ -169,100 +175,13 @@ def get_MPC_format_name_for_numbered_asteroids(ast_num):
 
 # ---function: input = karifugo without space, return = MPC format name----------------------
 def get_MPC_format_name_for_karifugo_asteroids(karifugo):
-    nameFragmentList = [
-        "0",
-        "1",
-        "2",
-        "3",
-        "4",
-        "5",
-        "6",
-        "7",
-        "8",
-        "9",
-        "A",
-        "B",
-        "C",
-        "D",
-        "E",
-        "F",
-        "G",
-        "H",
-        "I",
-        "J",
-        "K",
-        "L",
-        "M",
-        "N",
-        "O",
-        "P",
-        "Q",
-        "R",
-        "S",
-        "T",
-        "U",
-        "V",
-        "W",
-        "X",
-        "Y",
-        "Z",
-        "a",
-        "b",
-        "c",
-        "d",
-        "e",
-        "f",
-        "g",
-        "h",
-        "i",
-        "j",
-        "k",
-        "l",
-        "m",
-        "n",
-        "o",
-        "p",
-        "q",
-        "r",
-        "s",
-        "t",
-        "u",
-        "v",
-        "w",
-        "x",
-        "y",
-        "z",
-    ]
-    if (
-        karifugo[4:7] == "P-L"
-        or karifugo[4:7] == "T-1"
-        or karifugo[4:7] == "T-2"
-        or karifugo[4:7] == "T-3"
-    ):
-        name = karifugo[4] + karifugo[6] + "S" + karifugo[0:4]
-    else:
-        if karifugo[0:2] == "18":
-            firstThreeLetters = "I" + karifugo[2:4]
-        elif karifugo[0:2] == "19":
-            firstThreeLetters = "J" + karifugo[2:4]
-        elif karifugo[0:2] == "20":
-            firstThreeLetters = "K" + karifugo[2:4]
-
-        if len(karifugo) == 6:
-            lastFourLetters = karifugo[4] + "00" + karifugo[5]
-        elif len(karifugo) == 7:
-            lastFourLetters = karifugo[4] + "0" + karifugo[6] + karifugo[5]
-        elif len(karifugo) == 8:
-            lastFourLetters = karifugo[4] + karifugo[6] + karifugo[7] + karifugo[5]
-        elif len(karifugo) == 9:
-            num = int(karifugo[6:8])
-            lastFourLetters = (
-                karifugo[4] + nameFragmentList[num] + karifugo[8] + karifugo[5]
-            )
-
-        name = firstThreeLetters + lastFourLetters
-
-    return name
+    try:
+        if " " not in karifugo and len(karifugo) >= 6 and karifugo[:4].isdigit():
+            return Names.to_packed(karifugo[:4] + " " + karifugo[4:])
+        return Names.to_packed(karifugo)
+    except Exception as e:
+        print(f"sbpy error for {karifugo}: {e}")
+        return ""
 
 
 # -------------------------------------------------------------------------------------------

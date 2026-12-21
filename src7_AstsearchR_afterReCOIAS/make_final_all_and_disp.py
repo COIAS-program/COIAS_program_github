@@ -26,6 +26,7 @@ import re
 from astropy.io import fits
 import visitsort
 import print_detailed_log
+import regexp
 import PARAM
 import readparam
 
@@ -86,7 +87,7 @@ try:
     preRepoFile.close()
     for line in preRepoLines:
         thisName = line.split()[0]
-        if re.search(r"^H......", thisName) != None:
+        if regexp.HNAME.search(thisName) != None:
             thisHN = int(thisName.lstrip("H"))
             if thisHN not in HNList:
                 HNList.append(thisHN)
@@ -127,7 +128,7 @@ try:
     for l in range(len(preRepoLines)):
         thisName = preRepoLines[l].split()[0]
         ## search this old name
-        if re.search(r"^H......", thisName) == None:
+        if regexp.HNAME.search(thisName) == None:
             thisOldName = thisName
         else:
             for l2 in range(len(HNew)):
