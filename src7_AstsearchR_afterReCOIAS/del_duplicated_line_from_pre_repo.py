@@ -28,6 +28,7 @@
 import traceback
 import sys
 import os
+import shutil
 import glob
 from astropy.io import fits
 from astropy.wcs import wcs
@@ -35,7 +36,6 @@ import readparam
 import print_detailed_log
 import PARAM
 import changempc
-import COIAS_MySQL
 
 
 # Define thresh degree (6.0秒角に対応する角度をdegree単位で設定する)
@@ -60,7 +60,8 @@ try:
     # ---MySQL DBのmeasure_resultテーブルが必須なため, web COIASでない場合は何もしない---
     if not PARAM.IS_WEB_COIAS:
         print("This script that removes near duplicates requires COIAS MySQL table.")
-        print("So that we ignore this script for NON WEB COIAS mode.")
+        print("Skipping database deduplication; passing the local report through.")
+        shutil.copyfile("pre_repo.txt", "pre_repo2.txt")
         raise NothingToDo
     # ----------------------------------------------------------------------------
 
@@ -126,6 +127,8 @@ try:
     dirConditionStr = f"(work_dir != '{currentDir}')"
 
     # 検索実行
+    import COIAS_MySQL
+
     connection, cursor = COIAS_MySQL.connect_to_COIAS_database()
     cursor.execute(
         f"SELECT jd, ra_deg, dec_deg FROM measure_result WHERE {jdConditionStr} AND {raConditionStr} AND {decConditionStr} AND {dirConditionStr}"
