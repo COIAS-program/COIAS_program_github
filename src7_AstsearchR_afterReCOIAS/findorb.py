@@ -24,15 +24,86 @@ from bs4 import BeautifulSoup
 from bs4 import Comment
 import subprocess
 import traceback
-import requests.exceptions
+import math
 import os
+from pathlib import Path
+from tempfile import TemporaryDirectory
 import print_progress
 import print_detailed_log
 import PARAM
 
 
+MPC_REFERENCE = slice(72, 77)
+
+
 class FindOrbError(Exception):
     pass
+
+
+def run_desktop_find_orb(lines):
+    originals = {}
+    with TemporaryDirectory(dir=".") as directory:
+        input_path = Path(directory) / "mpc7.txt"
+        with input_path.open("w", encoding="ascii", newline="\n") as input_file:
+            for line in lines:
+                observation = line.rstrip("\r\n")
+                if len(observation) != 80:
+                    raise ValueError("Expected an 80-column observation in mpc7.txt")
+                tag = f"{len(originals):05X}"
+                if len(tag) > 5:
+                    raise ValueError("Too many observations for desktop Find_Orb")
+                originals[tag] = observation
+                # dos_find echoes the five reference columns with each residual,
+                # even when it sorts observations or rewrites their coordinates.
+                input_file.write(
+                    observation[:MPC_REFERENCE.start]
+                    + tag
+                    + observation[MPC_REFERENCE.stop:]
+                    + "\n"
+                )
+
+        completed_process = subprocess.run(
+            ["dos_find", str(input_path), "-k", PARAM.COIAS_DATA_PATH],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            timeout=60,
+            text=True,
+        )
+
+    with open("log.txt", "a") as log_file:
+        log_file.write(completed_process.stdout)
+        log_file.write(completed_process.stderr)
+    if completed_process.returncode != 0:
+        return completed_process.returncode
+
+    result_by_designation = {}
+    for line in completed_process.stdout.splitlines():
+        if not line.strip():
+            continue
+        # dos_find adds a leading space before the 80-column record.
+        record, residuals = line[1:81], line[81:]
+        if not residuals.startswith(" |") or len(residuals[2:].split()) != 2:
+            raise ValueError("Invalid residual row from desktop Find_Orb")
+        if not all(math.isfinite(float(value)) for value in residuals[2:].split()):
+            raise ValueError("Non-finite residual from desktop Find_Orb")
+        if record[64] == "x":
+            raise ValueError("Desktop Find_Orb excluded an observation")
+        observation = originals.pop(record[MPC_REFERENCE], None)
+        if observation is None:
+            raise ValueError("Unknown or repeated observation reference from desktop Find_Orb")
+        # Downstream filters expect observations of each original designation
+        # to be consecutive, even if dos_find groups multiple aliases together.
+        result_by_designation.setdefault(observation[:12], []).append(
+            observation + residuals + "\n"
+        )
+
+    if originals:
+        raise ValueError("Desktop Find_Orb did not return a residual for every observation")
+
+    with open("result.txt", "w", newline="\n") as result_file:
+        for result_lines in result_by_designation.values():
+            result_file.writelines(result_lines)
+    return 0
 
 
 ### FUNCTIONS #######################################################
@@ -59,7 +130,8 @@ def request_find_orb(mpcformat, orbit_type=-2):
         resids="0",
         language="e",
     )
-    r = requests.post(pluto_url, data=params)
+    r = requests.post(pluto_url, data=params, timeout=(10, 30))
+    r.raise_for_status()
 
     return r.text
 
@@ -196,7 +268,6 @@ try:
     fResult = open("result.txt", "w", newline="\n")
     fOrbElem = open("orbital_elements_summary_web.txt", "w", newline="\n")
 
-    errorCount = 0
     if os.stat("mpc7.txt").st_size != 0:
         prevObsName = lines[0].split()[0]
         obsList = []
@@ -215,26 +286,12 @@ try:
                     obsList.append(lines[l].rstrip("\n"))
 
                 # --- online findOrbから情報を得る ------------------------------------------
-                # --- 接続不調と思われるエラーの場合は20回試行を繰り返す --------------------------
-                # --- それでもダメか, 別の原因の場合は, desktop findOrbを試す部分に飛ばす ---------
-                while True:
-                    try:
-                        findOrbResult = get_imformation_from_findorb_html(
-                            request_find_orb(obsList), len(obsList)
-                        )
-                    except requests.exceptions.ConnectionError:
-                        print(
-                            "Failed to access to online findOrb. Ntry={0:d}. Try again.".format(
-                                errorCount
-                            )
-                        )
-                        errorCount += 1
-                        if errorCount >= 20:
-                            raise FindOrbError
-                    except Exception:
-                        raise FindOrbError
-                    else:
-                        break
+                try:
+                    findOrbResult = get_imformation_from_findorb_html(
+                        request_find_orb(obsList), len(obsList)
+                    )
+                except Exception as exc:
+                    raise FindOrbError from exc
                 # --- online findOrb終了 -------------------------------------------------
 
                 # --- findOrbで得られた情報書き出し -----------------------------------------
@@ -279,15 +336,20 @@ except FindOrbError:
     )
     fResult.close()
     fOrbElem.close()
-    completed_process = subprocess.run(
-        f"dos_find mpc7.txt -k {PARAM.COIAS_DATA_PATH} | cut -c 2- > result.txt 2>&1 | tee -a log.txt",
-        shell=True,
-    )
-    if completed_process.returncode != 0:
+    try:
+        # Discard any partial web results before attempting the fallback.
+        Path("result.txt").write_text("", encoding="ascii")
+        Path("orbital_elements_summary_web.txt").write_text("", encoding="ascii")
+        error = int(run_desktop_find_orb(lines) != 0)
+        errorReason = 75
+    except subprocess.TimeoutExpired:
+        print("dos_find command timed out after 60 seconds.", flush=True)
         error = 1
-    else:
-        error = 0
-    errorReason = 75
+        errorReason = 76
+    except (OSError, ValueError):
+        print(traceback.format_exc(), flush=True)
+        error = 1
+        errorReason = 75
 
 except FileNotFoundError:
     print("Some previous files are not found in findorb.py!", flush=True)

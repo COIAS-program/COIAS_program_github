@@ -66,9 +66,19 @@ echo $? 75 709 >> error.txt
 
 apply_manual_name_modify.py 2>&1 | tee -a log.txt
 
-deldaburi4.py 2>&1 | tee -a log.txt
+# Do not use stale observations or residuals after a failed stage.
+stop_on_report_error() {
+    if grep -q '^1 ' error.txt; then
+        error_handling.py | tee -a log.txt
+        exit $?
+    fi
+}
 
-findorb.py 2>&1 | tee -a log.txt
+deldaburi4.py 2>&1 | tee -a log.txt || echo "1 75 703" >> error.txt
+stop_on_report_error
+
+findorb.py 2>&1 | tee -a log.txt || echo "1 75 704" >> error.txt
+stop_on_report_error
 
 delLargeZansa_and_modPrecision.py 1 2>&1 | tee -a log.txt
 
