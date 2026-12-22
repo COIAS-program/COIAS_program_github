@@ -112,6 +112,10 @@ try:
         )
         # delete duplicate
         df1 = df.drop(df.index[duplicateIndexNumberList])
+        # sanitize mag column: convert non-numeric values (e.g. '0nan') to NaN
+        df1 = df1.copy()
+        df1["mag"] = pd.to_numeric(df1["mag"], errors="coerce")
+        df1 = df1.dropna(subset=["mag"])
         # median value
         df3 = df1.groupby("name", as_index=False)["mag"].transform(np.median)
         # plus minus 0.7 mag
