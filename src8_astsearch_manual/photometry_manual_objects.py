@@ -52,6 +52,8 @@ import calcrect
 import numpy as np
 import print_detailed_log
 import visitsort
+import PARAM
+from warp_provenance import WarpPairingError, verify_warp_pairing
 # from scipy.stats import sigmaclip # (不要)
 
 ### FUNCTION: PHOTOMETRY AND RADEC ###################
@@ -164,22 +166,24 @@ try:
         fInput.close()
         # -----------------------------------------------------
 
-        # ---open output file----------------------------------
-        fOutput = open("listb3.txt", "w", newline="\n")
-        # -----------------------------------------------------
-
         # ---read scidata (binned and unbinned)----------------
         scidataNames_binned = sorted(glob.glob("warp*_bin_nonmask.fits"))
         scidataNames_unbinned = sorted(
             glob.glob("warp-HSC-*.fits"), key=visitsort.key_func_for_visit_sort
         )
 
-        if len(scidataNames_binned) != len(scidataNames_unbinned):
+        if not PARAM.IS_WEB_COIAS:
+            verify_warp_pairing(scidataNames_binned, scidataNames_unbinned)
+        elif len(scidataNames_binned) != len(scidataNames_unbinned):
             raise ValueError(
                 "binned files ({0:d}) and unbinned files ({1:d}) do not match!".format(
                     len(scidataNames_binned), len(scidataNames_unbinned)
                 )
             )
+        # -----------------------------------------------------
+
+        # ---open output file----------------------------------
+        fOutput = open("listb3.txt", "w", newline="\n")
         # -----------------------------------------------------
 
         # ---main loop-----------------------------------------
@@ -236,6 +240,12 @@ try:
                 + "\n"
             )
             # -----------------------------------------------------
+
+except WarpPairingError as exc:
+    print(f"Original image verification failed: {exc}", flush=True)
+    error = 1
+    errorReason = 85
+    raise SystemExit(1)
 
 except FileNotFoundError:
     print(

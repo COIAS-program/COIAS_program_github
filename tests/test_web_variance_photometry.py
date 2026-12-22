@@ -115,12 +115,31 @@ def test_manual_multinight_color_order_and_missing_original(tmp_path):
     assert [float(row[4]) for row in rows] == [round(25 - 2.5 * np.log10(f), 3) for f in fluxes]
     assert np.allclose([float(row[5]) for row in rows], [1.0857 * np.sqrt(16 * 4 * i) / f
                        for i, f in enumerate(fluxes, 1)], atol=0.001)
+    # The original basename survives both binning and masking.
+    for i, name in enumerate(names, 1):
+        assert fits.getheader(tmp_path / f"warp{i:02d}_bin_nonmask.fits")["COIASRAW"] == name
+    saved = (tmp_path / "listb3.txt").read_bytes()
+    original = tmp_path / names[1]
+    original_bytes = original.read_bytes()
+    with fits.open(original, mode="update") as hdus:
+        del hdus[3]
+    logged = run_stage(tmp_path, script, expected_codes=(1,), expected_status=1)
+    assert "missing variance image (HDU 3)" in logged
+    assert (tmp_path / "listb3.txt").read_bytes() == saved
+    original.write_bytes(original_bytes)
+
+    with original.open("r+b") as stream:
+        stream.write((tmp_path / names[0]).read_bytes())
+    logged = run_stage(tmp_path, script, expected_codes=(1,), expected_status=1)
+    assert "FILTER does not match" in logged
+    assert (tmp_path / "listb3.txt").read_bytes() == saved
+
     # The normal workflow always stages raw files; a cache with only the
     # numbered binned products must be restaged, never silently re-paired.
     (tmp_path / names[1]).unlink()
-    logged = run_stage(tmp_path, script, expected_status=1)
+    logged = run_stage(tmp_path, script, expected_codes=(1,), expected_status=1)
     assert "binned files (3) and unbinned files (2) do not match" in logged
-    assert not (tmp_path / "listb3.txt").read_text()
+    assert (tmp_path / "listb3.txt").read_bytes() == saved
 
 
 def test_automatic_detection_rejects_bad_variance(tmp_path):
@@ -145,6 +164,21 @@ def test_automatic_detection_rejects_bad_variance(tmp_path):
     run_stage(tmp_path, script)
     remaining = [line.split() for line in (tmp_path / "listb2.txt").read_text().splitlines()]
     assert [int(row[9]) for row in remaining] == [0, 2]
+    saved = (tmp_path / "listb2.txt").read_bytes()
+    original = tmp_path / names[1]
+    original_bytes = original.read_bytes()
+    with fits.open(original, mode="update") as hdus:
+        del hdus[3]
+    logged = run_stage(tmp_path, script, expected_codes=(1,), expected_status=1)
+    assert "missing variance image (HDU 3)" in logged
+    assert (tmp_path / "listb2.txt").read_bytes() == saved
+    original.write_bytes(original_bytes)
+
+    with original.open("r+b") as stream:
+        stream.write((tmp_path / names[0]).read_bytes())
+    logged = run_stage(tmp_path, script, expected_codes=(1,), expected_status=1)
+    assert "FILTER does not match" in logged
+    assert (tmp_path / "listb2.txt").read_bytes() == saved
 
 
 def test_report_filter_rejects_malformed_magnitudes_and_outliers(tmp_path):
