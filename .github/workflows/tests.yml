@@ -24,3 +24,5 @@ jobs:
         run: python -m pip install 'pytest==8.3.5' 'numpy==2.3.5' 'astropy==7.2.4' 'julian==0.14'
       - name: Run standalone regression tests
         run: python -m pytest -q tests/test_standalone_without_database.py
+      - name: Run Find_Orb regression tests
+        run: python -m unittest discover -s tests -p test_findorb_residuals.py -v
