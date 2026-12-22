@@ -50,6 +50,7 @@ import numpy as np
 import re
 import changempc
 import print_detailed_log
+import regexp
 import PARAM
 
 try:
@@ -180,7 +181,7 @@ try:
                 for j in range(len(jdList)):
                     outputLine = outputLine + "{0:.4f} ".format(jdList[j])
                 outputLine = outputLine + "\n"
-                if re.search(r"^H......", prevObsName) != None:
+                if regexp.HNAME.search(prevObsName) != None:
                     coeffAndJdList.append(outputLine)
 
                 jdList = [changempc.change_datetime_in_MPC_to_jd(dataLines[l][14:31])]

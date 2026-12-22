@@ -19,6 +19,7 @@ import os
 import re
 import subprocess
 import print_detailed_log
+import regexp
 
 
 class NothingToDo(Exception):
@@ -59,7 +60,7 @@ try:
     afterNameList = []
     for line in lines:
         if len(line.split()) != 0:
-            if re.search(r"^H......", line.split()[0]) != None:
+            if regexp.HNAME.search(line.split()[0]) != None:
                 beforeNameList.append(line.split()[0])
                 afterNameList.append(line.split()[1])
     # --------------------------------------------------------------

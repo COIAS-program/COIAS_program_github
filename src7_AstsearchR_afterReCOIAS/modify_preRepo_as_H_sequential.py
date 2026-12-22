@@ -23,6 +23,7 @@ import traceback
 import re
 import subprocess
 import print_detailed_log
+import regexp
 import PARAM
 
 try:
@@ -50,7 +51,7 @@ try:
     k = 0
     for line in lines:
         thisName = line.split()[0]
-        if (re.search(r"^H......", thisName) != None) and (
+        if (regexp.HNAME.search(thisName) != None) and (
             thisName not in HOldNameList
         ):
             newName = "H" + str(kinit + k).rjust(6, "0")
@@ -72,7 +73,7 @@ try:
         originalHList = []
         for line in redispLines:
             objectName = line.split()[0]
-            if (re.search(r"^H......", objectName) != None) and (
+            if (regexp.HNAME.search(objectName) != None) and (
                 objectName not in originalHList
             ):
                 originalHList.append(objectName)

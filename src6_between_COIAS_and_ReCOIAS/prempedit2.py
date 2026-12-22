@@ -12,6 +12,7 @@
 import re
 import traceback
 import print_detailed_log
+import regexp
 
 try:
     # mpc.txt と memo.txt の内容を読み出す #########
@@ -47,10 +48,8 @@ try:
     knownMPC80Lines = []
     for mpcLine in mpcLines:
         if (
-            re.match("\w", mpcLine)
-            or re.match("~", mpcLine)
-            or re.match("^     K", mpcLine)
-            or re.match("^     J", mpcLine)
+            regexp.PERMANENT_DESIG_FIRST_LETTER.match(mpcLine)
+            or regexp.PROVID_DESIG_FIRST_LETTER.match(mpcLine)
         ):
             knownMPC80Lines.append(mpcLine)
     knownMPC80Lines.sort()

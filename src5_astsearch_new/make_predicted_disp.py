@@ -23,6 +23,7 @@ from astropy.wcs import wcs
 import traceback
 import PARAM
 import print_detailed_log
+import regexp
 import readparam
 
 # 大雑把なpatchサイズ(degree)
@@ -179,7 +180,7 @@ try:
         if (
             includeAuto
             and speed < VEL_LOWER_THRESH_DEGREEDAY
-            and re.search(r"^H......", objectName) is not None
+            and regexp.HNAME.search(objectName) is not None
         ):
             deleteObjectNames.append(objectName)
             continue

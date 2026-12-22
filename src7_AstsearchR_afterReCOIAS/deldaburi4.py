@@ -24,6 +24,7 @@ import traceback
 import os
 import readparam
 import print_detailed_log
+import regexp
 
 # Define thresh arcsec
 DUPLICATE_THRESH_ARCSEC = 6.0
@@ -132,9 +133,8 @@ try:
         formattedMpcLines = []
         for i in range(len(nonFormattedMpcLines)):
             if (
-                re.search(r"^H......", str(nonFormattedMpcLines[i][0]))
-                or re.search(r"^K......", str(nonFormattedMpcLines[i][0]))
-                or re.search(r"^J......", str(nonFormattedMpcLines[i][0]))
+                regexp.HNAME.search(str(nonFormattedMpcLines[i][0]))
+                or regexp.PROVID_DESIG.search(str(nonFormattedMpcLines[i][0]))
             ):
                 # 仮符号天体 or 未知天体
                 part1 = (
